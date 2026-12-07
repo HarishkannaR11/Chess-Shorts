@@ -23,9 +23,17 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
     from database.db import get_last_champion
     last_champ = await get_last_champion()
     
-    rotation = ["Magnus Carlsen", "Praggnanandhaa R", "Hikaru Nakamura", "Viswanathan Anand"]
+    rotation = [
+        "Magnus Carlsen",
+        "Hikaru Nakamura",
+        "Praggnanandhaa R",
+        "Alireza Firouzja",
+        "Fabiano Caruana",
+        "Gukesh D",
+        "Viswanathan Anand",
+    ]
     
-    target_champ = "Magnus Carlsen"
+    target_champ = rotation[0]
     if last_champ in rotation:
         next_idx = (rotation.index(last_champ) + 1) % len(rotation)
         target_champ = rotation[next_idx]
@@ -46,8 +54,16 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
             script_data.get("lesson", ""),
             script_data.get("cta", "")
         ]
-        full_text = " ".join([str(p) for p in text_parts if p])
-        
+        full_text = " ".join([str(p) for p in text_parts if p]).strip()
+
+    # Keep narration clean for TTS (remove accidental markers/newlines)
+    full_text = " ".join(str(full_text).replace("\n", " ").split())
+    # Add subtle pause cues between sections for more natural delivery
+    section_parts = [str(script_data.get(k, "")).strip() for k in ["hook", "setup", "tension", "reveal", "lesson", "cta"]]
+    section_parts = [p for p in section_parts if p]
+    if section_parts and len(full_text.split()) <= 85:
+        full_text = " ... ".join(section_parts)
+
     voice_path, word_boundaries = await generate_voice(full_text)
     
     script_path = os.path.join(output_dir, "script.json")
@@ -84,8 +100,9 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
         event=puzzle_data.get('event', 'Event'),
         year=str(puzzle_data.get('year', '2023')),
         section_times=offset_word_boundaries,
-        cta_text=script_data.get("cta", "Comment your move before I show mine!"),
-        output_dir=output_dir
+        cta_text=script_data.get("cta", "Follow Knightify Chess for daily moments"),
+        output_dir=output_dir,
+        scenes=script_data.get("scenes", [])
     )
     frames_paths = frames_result["frames"]
     move_timestamps = frames_result["move_timestamps"]

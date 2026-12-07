@@ -38,7 +38,37 @@ def run_cmd(cmd: list):
         logger.error(f"FFmpeg failed: {result.stderr}")
         raise RuntimeError(f"FFmpeg command failed: {result.stderr}")
 
+GAMBIT_PUZZLES = [
+    {'game': {'pgn': 'e4 e5 f4 exf4 Nf3 g5 h4 g4 Ne5 d6'}, 'puzzle': {'id': 'gambit_kings_01', 'rating': 1650, 'themes': ['gambit', 'attack', 'opening'], 'solution': ['e5g4', 'f7f5', 'g4f2']}},
+    {'game': {'pgn': 'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O dxc3'}, 'puzzle': {'id': 'gambit_evans_01', 'rating': 1720, 'themes': ['gambit', 'attack', 'opening'], 'solution': ['d1b3', 'd8f6', 'e4e5', 'f6f5']}},
+    {'game': {'pgn': 'd4 d5 c4 dxc4 e3 Nf6 Bxc4 e6 Nf3 c5 O-O a6 Qe2 b5'}, 'puzzle': {'id': 'gambit_qga_01', 'rating': 1600, 'themes': ['gambit', 'tactics', 'opening'], 'solution': ['c4b5', 'a6b5', 'e2b5', 'c8d7']}},
+    {'game': {'pgn': 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 e6 Bc4 a6 O-O Qc7 Qe2 Nf6'}, 'puzzle': {'id': 'gambit_smith_morra_01', 'rating': 1700, 'themes': ['gambit', 'attack', 'opening'], 'solution': ['e4e5', 'c6e5', 'f3e5']}},
+    {'game': {'pgn': 'e4 e5 d4 exd4 c3 dxc3 Nxc3 Bb4 Bc4 Nf6 e5'}, 'puzzle': {'id': 'gambit_danish_01', 'rating': 1680, 'themes': ['gambit', 'tactics', 'opening'], 'solution': ['f6e4', 'd1g4', 'e4c3']}},
+    {'game': {'pgn': 'e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4 Qf3 Nc6 Bb5 Nxc3 dxc3'}, 'puzzle': {'id': 'gambit_vienna_01', 'rating': 1620, 'themes': ['gambit', 'opening', 'advantage'], 'solution': ['a7a6', 'b5c6', 'b7c6']}},
+    {'game': {'pgn': 'd4 Nf6 c4 e5 dxe5 Ng4 Bf4 Nc6 Nf3 Bb4+ Nbd2 Qe7 a3'}, 'puzzle': {'id': 'gambit_budapest_01', 'rating': 1750, 'themes': ['gambit', 'tactics', 'opening'], 'solution': ['g4e5', 'a3b4', 'e5f3']}},
+    {'game': {'pgn': 'd4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6 Bxa6 Nc3 d6 e4 Bxf1 Kxf1 g6 Nf3'}, 'puzzle': {'id': 'gambit_benko_01', 'rating': 1550, 'themes': ['gambit', 'queenside', 'opening'], 'solution': ['f8g7', 'g2g3', 'e8g8']}},
+    {'game': {'pgn': 'e4 e5 Nf3 Nc6 d4 exd4 Bc4 Bc5 c3 Nf6 e5 d5'}, 'puzzle': {'id': 'gambit_scotch_01', 'rating': 1780, 'themes': ['gambit', 'attack', 'opening'], 'solution': ['e5f6', 'd5c4', 'f6g7']}},
+    {'game': {'pgn': 'e4 e5 Nf3 f5 exf5 e4 Ne5 Nf6 d3'}, 'puzzle': {'id': 'gambit_latvian_01', 'rating': 1690, 'themes': ['gambit', 'attack', 'romantic'], 'solution': ['d8e7', 'd3e4', 'e7e5']}},
+]
+
+
+def _puzzle_from_game_moves(game_pgn: str, solution_moves: list[str], rating: int = 1500, themes: list[str] | None = None, pid: str = "local"):
+    return {
+        "game": {"pgn": game_pgn},
+        "puzzle": {"id": pid, "rating": rating, "themes": themes or ["tactics"], "solution": solution_moves},
+    }
+
+
 async def fetch_unique_flash_puzzle():
+    # Prefer gambit-themed puzzles occasionally for variety (and when requested content type is sparse)
+    prefer_gambit = random.random() < 0.35
+    if prefer_gambit:
+        random.shuffle(GAMBIT_PUZZLES)
+        for gp in GAMBIT_PUZZLES:
+            if not await is_fen_used(gp["game"]["pgn"]):
+                logger.info(f"Using built-in gambit puzzle {gp['puzzle']['id']}")
+                return gp
+
     local_p = await get_local_puzzle(1300, 2300)
     if local_p:
         logger.info(f"Using local puzzle {local_p['puzzle']['id']} (rating {local_p['puzzle']['rating']})")
@@ -75,6 +105,13 @@ async def fetch_unique_flash_puzzle():
             except Exception as e:
                 logger.error(f"Failed to fetch puzzle: {e}")
                 await asyncio.sleep(2)
+
+        # Last-resort fallback: built-in gambit puzzles (still check uniqueness)
+        random.shuffle(GAMBIT_PUZZLES)
+        for gp in GAMBIT_PUZZLES:
+            if not await is_fen_used(gp["game"]["pgn"]):
+                logger.warning(f"Falling back to built-in gambit puzzle {gp['puzzle']['id']}")
+                return gp
                 
         raise ValueError("Failed to find a unique, suitable puzzle for Flash after 40 tries.")
 

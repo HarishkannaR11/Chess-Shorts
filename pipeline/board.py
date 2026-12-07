@@ -1,5 +1,6 @@
 import os
 import logging
+import math
 import chess
 from PIL import Image, ImageDraw, ImageFont
 from typing import List
@@ -259,8 +260,36 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
     else:
         if format_type == "story":
             section_times = extra.get("section_times", [])
+            scenes = extra.get("scenes", []) or []
             font_cap = get_font(52)
+            font_scene = get_font(36)
+
+            # Resolve active scene (for subtle on-screen context)
+            active_scene = None
+            if scenes:
+                for sc in scenes:
+                    try:
+                        st = float(sc.get("time", 0))
+                    except Exception:
+                        continue
+                    if t >= st:
+                        active_scene = sc
+                # show scene kicker (small, high-contrast) to reinforce storytelling
+                if active_scene:
+                    kicker = str(active_scene.get("on_screen_text") or active_scene.get("section") or "").strip()
+                    if kicker:
+                        kicker = kicker.upper()[:24]
+                        kw = get_text_width(draw, kicker, font_scene)
+                        pad_x, pad_y = 18, 8
+                        bx1 = (1080 - kw) / 2 - pad_x
+                        by1 = 1375 - pad_y
+                        bx2 = (1080 + kw) / 2 + pad_x
+                        by2 = 1375 + 36 + pad_y
+                        draw.rounded_rectangle([bx1, by1, bx2, by2], radius=14, fill=(0, 0, 0, 140))
+                        draw.text(((1080 - kw) / 2, 1375), kicker, font=font_scene, fill=(255, 215, 0, 255))
+
             # Find active word boundary
+            drew_caption = False
             for wb in section_times:
                 if wb["start"] <= t < wb["end"]:
                     current_idx = section_times.index(wb)
@@ -271,11 +300,14 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
                     window_wbs = section_times[start_w:end_w]
                     window_words = [item["word"] for item in window_wbs]
                     rel_active_idx = current_idx - start_w
-                    
+
+                    # caption backdrop for readability on mobile
+                    draw.rectangle([60, 1420, 1020, 1525], fill=(0, 0, 0, 90))
+
                     space_w = get_text_width(draw, " ", font_cap)
                     word_widths = [get_text_width(draw, w, font_cap) for w in window_words]
                     total_w = sum(word_widths) + space_w * (len(window_words) - 1)
-                    
+
                     start_x = 540 - total_w / 2
                     cur_x = start_x
                     for idx, w in enumerate(window_words):
@@ -283,7 +315,21 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
                         draw.text((cur_x + 2, 1450 + 2), w, font=font_cap, fill=(0, 0, 0, 255))
                         draw.text((cur_x, 1450), w, font=font_cap, fill=color)
                         cur_x += word_widths[idx] + space_w
+                    drew_caption = True
                     break
+
+            # Fallback when no word timing is active: show scene text
+            if not drew_caption and active_scene:
+                scene_text = str(active_scene.get("text") or "").strip()
+                if scene_text:
+                    import textwrap as _tw
+                    lines = _tw.wrap(scene_text, width=34)[:2]
+                    y = 1450 if len(lines) == 1 else 1425
+                    for line in lines:
+                        lw = get_text_width(draw, line, font_scene)
+                        draw.text(((1080 - lw) / 2 + 2, y + 2), line, font=font_scene, fill=(0, 0, 0, 255))
+                        draw.text(((1080 - lw) / 2, y), line, font=font_scene, fill=(255, 255, 255, 255))
+                        y += 44
                     
         elif format_type == "series":
             theme = extra.get("theme", "Tactics").capitalize()
@@ -405,8 +451,8 @@ def _render_state(board: chess.Board, moving_piece=None, moving_pos=None, last_m
     # Eval Bar (Left of border)
     _draw_eval_bar(draw, board, bx - border - 30, by, board_sz, fonts)
     
-    # Squares
-    colors = ['#F0D9B5', '#B58863']
+    # Squares (green and white chessboard)
+    colors = ['#F0F6E8', '#769656']
     for sq in chess.SQUARES:
         file = chess.square_file(sq)
         rank = chess.square_rank(sq)
@@ -459,11 +505,17 @@ def _render_state(board: chess.Board, moving_piece=None, moving_pos=None, last_m
             
     # Draw moving piece
     if moving_piece and moving_pos:
-        draw_piece(moving_piece['symbol'], moving_pos[0], moving_pos[1])
+        # subtle motion shadow for readability
+        sx, sy = moving_pos
+        shadow = Image.new('RGBA', (90, 36), (0, 0, 0, 0))
+        sdraw = ImageDraw.Draw(shadow)
+        sdraw.ellipse([0, 0, 89, 35], fill=(0, 0, 0, 55))
+        img.alpha_composite(shadow, (int(sx - 45), int(sy + 18)))
+        draw_piece(moving_piece['symbol'], sx, sy)
         
     return img.convert('RGB')
 
-def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent: str = "Opponent", event: str = "Event", year: str = "2023", section_times: list = None, cta_text: str = None, output_dir: str = "outputs") -> dict:
+def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent: str = "Opponent", event: str = "Event", year: str = "2023", section_times: list = None, cta_text: str = None, output_dir: str = "outputs", scenes: list = None) -> dict:
     logger.info("Generating board frames using PIL animation (30s timeline)...")
     frames_dir = os.path.join(output_dir, "frames")
     os.makedirs(frames_dir, exist_ok=True)
@@ -482,9 +534,9 @@ def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent
     bg_files = sorted(glob.glob("assets/backgrounds/*.png"))
     bgs = [Image.open(f).convert('RGBA') for f in bg_files] if bg_files else []
     
-    anim_frames = 6     # 200ms
-    pre_hold = 12       # 400ms
-    post_hold = 18      # 600ms
+    anim_frames = 8     # ~267ms, smoother move animation
+    pre_hold = 10       # 333ms
+    post_hold = 16      # 533ms
     intro_frames = 60   # 2.0s
     outro_frames = 60   # 2.0s
     
@@ -510,11 +562,12 @@ def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent
         "event": event,
         "year": year,
         "section_times": section_times or [],
-        "cta_text": cta_text or "Comment your move before I show mine!",
+        "cta_text": cta_text or "Follow Knightify Chess for daily moments",
         "duration": min_frames / 30.0,
         "sol_moves": moves,
         "fonts": fonts,
-        "bgs": bgs
+        "bgs": bgs,
+        "scenes": scenes or []
     }
     
     def save_frame(img: Image.Image):
@@ -532,7 +585,11 @@ def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent
     move_timestamps = []
     
     def ease_in_out(t):
+        # Smoothstep for natural acceleration/deceleration
         return t * t * (3.0 - 2.0 * t)
+
+    def ease_out_cubic(t):
+        return 1 - pow(1 - t, 3)
 
     # Intro hold
     if len(moves) > 0:
@@ -563,13 +620,17 @@ def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent
                 for _ in range(pre_hold):
                     save_frame(hold_img)
                     
-            # Animate
+            # Animate (slight arc + ease for a more natural piece slide)
             for f in range(anim_frames):
                 progress = f / float(max(1, anim_frames - 1))
-                progress = ease_in_out(progress)
-                cur_x = start_x + (end_x - start_x) * progress
-                cur_y = start_y + (end_y - start_y) * progress
-                img = _render_state(board, moving_piece, (cur_x, cur_y), last_move, fonts)
+                eased = ease_in_out(progress)
+                cur_x = start_x + (end_x - start_x) * eased
+                cur_y = start_y + (end_y - start_y) * eased
+                # subtle lift arc (pixels), stronger on longer moves
+                dist = ((end_x - start_x) ** 2 + (end_y - start_y) ** 2) ** 0.5
+                lift = min(24.0, 6.0 + dist * 0.03)
+                arc = -lift * math.sin(math.pi * progress)
+                img = _render_state(board, moving_piece, (cur_x, cur_y + arc), last_move, fonts)
                 save_frame(img)
                 
             move_timestamps.append({
@@ -646,9 +707,9 @@ def generate_flash_frames(fen: str, moves: List[str], rating: int = 1500, themes
     bg_files = sorted(glob.glob("assets/backgrounds/*.png"))
     bgs = [Image.open(f).convert('RGBA') for f in bg_files] if bg_files else []
     
-    anim_frames = 6
-    pre_hold = 12
-    post_hold = 18
+    anim_frames = 8
+    pre_hold = 10
+    post_hold = 16
     intro_frames = 60
     outro_frames = 60
     stakes_text = "Find the winning move!"
@@ -688,9 +749,9 @@ def generate_flash_frames(fen: str, moves: List[str], rating: int = 1500, themes
     last_move = None
     move_timestamps = []
     
-    anim_frames = 6
-    pre_hold = 12
-    post_hold = 18
+    anim_frames = 8
+    pre_hold = 10
+    post_hold = 16
     intro_frames = 60
     outro_frames = 60
     
@@ -726,10 +787,13 @@ def generate_flash_frames(fen: str, moves: List[str], rating: int = 1500, themes
                     
             for f in range(anim_frames):
                 progress = f / float(max(1, anim_frames - 1))
-                progress = ease_in_out(progress)
-                cur_x = start_x + (end_x - start_x) * progress
-                cur_y = start_y + (end_y - start_y) * progress
-                img = _render_state(board, moving_piece, (cur_x, cur_y), last_move, fonts)
+                eased = ease_in_out(progress)
+                cur_x = start_x + (end_x - start_x) * eased
+                cur_y = start_y + (end_y - start_y) * eased
+                dist = ((end_x - start_x) ** 2 + (end_y - start_y) ** 2) ** 0.5
+                lift = min(24.0, 6.0 + dist * 0.03)
+                arc = -lift * math.sin(math.pi * progress)
+                img = _render_state(board, moving_piece, (cur_x, cur_y + arc), last_move, fonts)
                 save_frame(img)
                 
             move_timestamps.append({
@@ -822,9 +886,9 @@ def generate_series_frames(fen: str, moves: List[str], number: int, rating: int 
     bg_files = sorted(glob.glob("assets/backgrounds/*.png"))
     bgs = [Image.open(f).convert('RGBA') for f in bg_files] if bg_files else []
     
-    anim_frames = 6
-    pre_hold = 12
-    post_hold = 18
+    anim_frames = 8
+    pre_hold = 10
+    post_hold = 16
     intro_frames = 60
     outro_frames = 60
     
@@ -909,10 +973,13 @@ def generate_series_frames(fen: str, moves: List[str], number: int, rating: int 
                     
             for f in range(anim_frames):
                 progress = f / float(max(1, anim_frames - 1))
-                progress = ease_in_out(progress)
-                cur_x = start_x + (end_x - start_x) * progress
-                cur_y = start_y + (end_y - start_y) * progress
-                img = _render_state(board, moving_piece, (cur_x, cur_y), last_move, fonts)
+                eased = ease_in_out(progress)
+                cur_x = start_x + (end_x - start_x) * eased
+                cur_y = start_y + (end_y - start_y) * eased
+                dist = ((end_x - start_x) ** 2 + (end_y - start_y) ** 2) ** 0.5
+                lift = min(24.0, 6.0 + dist * 0.03)
+                arc = -lift * math.sin(math.pi * progress)
+                img = _render_state(board, moving_piece, (cur_x, cur_y + arc), last_move, fonts)
                 save_frame(add_watermark(img))
                 
             move_timestamps.append({

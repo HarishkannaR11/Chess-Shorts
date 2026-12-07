@@ -1,11 +1,16 @@
 import os
 import logging
+import re
 import edge_tts
-import asyncio
 import subprocess
 import shutil
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_TTS_VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
+DEFAULT_TTS_RATE = os.getenv("TTS_RATE", "+6%")
+DEFAULT_TTS_VOLUME = os.getenv("TTS_VOLUME", "+10%")
+DEFAULT_TTS_PITCH = os.getenv("TTS_PITCH", "-6Hz")
 
 # ── silence-trimming helpers ──────────────────────────────────────────────────
 
@@ -138,6 +143,21 @@ def _split_sentences(text: str) -> list[str]:
 
 # ── public API ────────────────────────────────────────────────────────────────
 
+def _prepare_tts_text(text: str) -> str:
+    """Normalize narration text for clearer TTS without breaking meaning."""
+    if not text:
+        return ""
+    t = str(text).replace("\n", " ").strip()
+    # Remove common markdown/emphasis markers that may leak from LLM output.
+    t = t.replace("**", "").replace("__", "").replace("`", "")
+    # Convert pause markers to natural punctuation pauses.
+    t = re.sub(r"\[\s*pause\s*\d+\s*ms\s*\]", "...", t, flags=re.IGNORECASE)
+    # Make common chess/story phrasing more speech-friendly.
+    t = re.sub(r"\bvs\.?\b", "versus", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
 async def generate_voice(text: str,
                          trim_lead_ms: int = 80,
                          trim_trail_ms: int = 80,
@@ -153,14 +173,18 @@ async def generate_voice(text: str,
         trimmed+crossfaded timeline so captions stay in sync.
       - Final file is always trimmed to the last spoken word + 200 ms of
         trailing room (no dead air at the end).
+      - Voice/rate/volume/pitch are configurable via env vars.
     """
     logger.info("Generating voice using edge-tts (per-sentence, silence-trimmed)")
     os.makedirs("outputs", exist_ok=True)
     tmp_dir = os.path.join("outputs", "_voice_tmp")
     os.makedirs(tmp_dir, exist_ok=True)
 
-    sentences = _split_sentences(text)
-    logger.info(f"Script split into {len(sentences)} sentences")
+    clean_text = _prepare_tts_text(text)
+    sentences = _split_sentences(clean_text)
+    if not sentences:
+        raise ValueError("Cannot generate voice: narration text is empty.")
+    logger.info(f"Script split into {len(sentences)} sentences (voice={DEFAULT_TTS_VOICE})")
 
     per_sentence_boundaries: list[list[dict]] = []
     raw_clips: list[str] = []
@@ -171,10 +195,10 @@ async def generate_voice(text: str,
 
         communicate = edge_tts.Communicate(
             text=sent,
-            voice="en-US-GuyNeural",
-            rate="+8%",
-            volume="+10%",
-            pitch="-8Hz",
+            voice=DEFAULT_TTS_VOICE,
+            rate=DEFAULT_TTS_RATE,
+            volume=DEFAULT_TTS_VOLUME,
+            pitch=DEFAULT_TTS_PITCH,
             # edge-tts 7+ only sends per-word timings (used for captions) when asked
             boundary="WordBoundary",
         )
