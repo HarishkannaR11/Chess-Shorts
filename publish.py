@@ -47,12 +47,18 @@ def write_summary(summary: dict):
 
     for key in (
         "status",
+        "count",
+        "requested_count",
         "format",
+        "formats",
         "title",
+        "titles",
         "youtube_url",
+        "youtube_urls",
         "privacy",
         "reason",
-        "error"
+        "error",
+        "errors",
     ):
 
         if summary.get(key):
@@ -93,6 +99,12 @@ def main():
         action="store_true"
     )
 
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=int(os.environ.get("DAILY_SHORT_COUNT", "1"))
+    )
+
     args = parser.parse_args()
 
     try:
@@ -102,7 +114,8 @@ def main():
                 fmt=None if args.format == "auto" else args.format,
                 upload=not args.no_upload,
                 privacy=args.privacy,
-                force=args.force
+                force=args.force,
+                count=args.count,
             )
         )
 

@@ -207,21 +207,11 @@ async def _mark_series_uploaded(series_id: int, youtube_url: str):
         await db.commit()
 
 
-async def publish_daily(fmt: str = None, upload: bool = True, privacy: str = "public", force: bool = False) -> dict:
-    """
-    Generate one Short, QA it, and upload it to YouTube.
-
-    fmt:     "flash" | "story" | "series", or None to follow the rotation
-             (falling back to the next format if one fails).
-    upload:  False renders and records the video without publishing it.
-    force:   skip the once-a-day guard.
-
-    Returns a summary dict; raises if nothing publishable was produced or the
-    upload failed, so schedulers see a failed run.
-    """
+async def _publish_one(fmt: str = None, upload: bool = True, privacy: str = "public", force: bool = False, skip_guard: bool = False) -> dict:
+    """Generate one Short, QA it, and optionally upload it."""
     await prepare_environment()
 
-    if upload and not force:
+    if upload and not force and not skip_guard:
         hours = await hours_since_last_upload()
         if hours is not None and hours < MIN_HOURS_BETWEEN_UPLOADS:
             logger.info(f"Last upload was {hours:.1f}h ago; skipping (use force to override).")
@@ -302,3 +292,70 @@ async def publish_daily(fmt: str = None, upload: bool = True, privacy: str = "pu
     logger.info(f"Published {candidate} Short: {youtube_url}")
     summary.update(status="uploaded", youtube_url=youtube_url, youtube_id=youtube_id, privacy=privacy)
     return summary
+
+
+async def publish_daily(fmt: str = None, upload: bool = True, privacy: str = "public", force: bool = False, count: int = 1) -> dict:
+    """
+    Generate one or more Shorts, QA them, and upload them to YouTube.
+
+    fmt:     "flash" | "story" | "series", or None to follow the rotation
+             (falling back to the next format if one fails).
+    upload:  False renders and records the video without publishing it.
+    force:   skip the once-a-day guard.
+    count:   number of shorts to publish in this run (default 1). When >1 and fmt is None,
+             uses a rotating format sequence so daily runs can publish multiple formats.
+
+    Returns a summary dict; raises if nothing publishable was produced or the
+    upload failed, so schedulers see a failed run.
+    """
+    count = max(1, int(count or 1))
+    if count == 1:
+        return await _publish_one(fmt=fmt, upload=upload, privacy=privacy, force=force, skip_guard=False)
+
+    results = []
+    errors = []
+    # For multi-publish runs, check the guard once up front (unless forced)
+    if upload and not force:
+        hours = await hours_since_last_upload()
+        if hours is not None and hours < MIN_HOURS_BETWEEN_UPLOADS:
+            logger.info(f"Last upload was {hours:.1f}h ago; skipping batch (use force to override).")
+            return {"status": "skipped", "reason": f"last upload {hours:.1f}h ago", "count": count}
+
+    # Determine format plan
+    if fmt:
+        plan = [fmt] * count
+    else:
+        first = await get_next_format()
+        start = FORMATS.index(first)
+        rotated = FORMATS[start:] + FORMATS[:start]
+        plan = [rotated[i % len(rotated)] for i in range(count)]
+
+    for i, planned_fmt in enumerate(plan, start=1):
+        logger.info(f"Batch publish {i}/{count}: {planned_fmt}")
+        try:
+            # skip guard after first item in the same batch
+            res = await _publish_one(fmt=planned_fmt, upload=upload, privacy=privacy, force=force, skip_guard=(i > 1))
+            if res.get("status") == "skipped":
+                # shouldn't happen after first due to skip_guard, but keep safe
+                if not results:
+                    return res
+                errors.append(f"{planned_fmt}: skipped unexpectedly ({res.get('reason')})")
+                continue
+            results.append(res)
+        except Exception as e:
+            logger.error(f"Batch item {i}/{count} ({planned_fmt}) failed: {e}", exc_info=True)
+            errors.append(f"{planned_fmt}: {e}")
+
+    if not results:
+        raise RuntimeError("Could not produce any publishable Shorts. " + " | ".join(errors))
+
+    return {
+        "status": "uploaded" if upload else "generated",
+        "count": len(results),
+        "requested_count": count,
+        "formats": [r.get("format") for r in results],
+        "titles": [r.get("title") for r in results],
+        "youtube_urls": [r.get("youtube_url") for r in results if r.get("youtube_url")],
+        "results": results,
+        "errors": errors,
+    }
