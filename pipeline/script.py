@@ -237,6 +237,11 @@ def generate_script(puzzle: Dict[str, Any]) -> Dict[str, Any]:
     """
     logger.info("Generating script for champion game.")
 
+    # Story can still run without Groq by using deterministic fallback copy.
+    if not os.getenv("GROQ_API_KEY"):
+        logger.warning("GROQ_API_KEY not set - using fallback story script.")
+        return _fallback_script(puzzle)
+
     prompt = _build_narration_prompt(puzzle)
     try:
         response = _get_client().chat.completions.create(

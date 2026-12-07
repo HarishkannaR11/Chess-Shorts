@@ -88,14 +88,20 @@ async def _generate(fmt: str) -> dict:
     if fmt == "flash":
         from pipeline.flash import generate_flash
         result = await generate_flash()
+        hook = result.get("hook", "Can you find the winning move?")
+        title = result.get("title") or "Can you find the winning chess move?"
         return {
-            "title": result["title"],
-            "description": "Can you find the winning move? Follow Knightify Chess for a new puzzle every day.",
-            "tags": ["chess", "tactics", "puzzle", "chesspuzzle"],
+            "title": title[:100],
+            "description": (
+                f"{hook}\n"
+                "Pause, calculate, then watch the solution.\n"
+                "Follow Knightify Chess for daily chess puzzles."
+            ),
+            "tags": ["chess", "chess shorts", "chess puzzle", "tactics", "checkmate", "knightify chess", "chess tactics"],
             "video_path": result["video_path"],
             "thumbnail_path": result["thumbnail_path"],
-            "script_json": {"hook": result["hook"]},
-            "hook": result["hook"],
+            "script_json": {"hook": hook, "title": title},
+            "hook": hook,
         }
 
     if fmt == "story":
@@ -132,10 +138,18 @@ async def _generate(fmt: str) -> dict:
             'video_path': result['video_path'],
             'thumbnail_path': result['thumbnail_path']
         })
+        number = result.get("puzzle_number")
+        theme = (result.get("script") or {}).get("theme", "Tactics")
+        difficulty = (result.get("script") or {}).get("difficulty", "Chess")
+        title = result.get("title") or f"Chess Puzzle #{number}"
         return {
-            "title": result["title"],
-            "description": f"Can you solve puzzle #{result['puzzle_number']}? A new one every day on Knightify Chess.",
-            "tags": ["chess", "puzzle", "chesspuzzle", "dailypuzzle"],
+            "title": title[:100],
+            "description": (
+                f"Chess Puzzle #{number} ({difficulty} • {theme}).\n"
+                "Pause and find the best move before the answer appears.\n"
+                "Follow Knightify Chess for daily chess puzzles."
+            ),
+            "tags": ["chess", "chess shorts", "chess puzzle", "daily chess puzzle", "tactics", theme.lower(), "knightify chess"],
             "video_path": result["video_path"],
             "thumbnail_path": result["thumbnail_path"],
             "script_json": result["script"],
@@ -220,8 +234,7 @@ async def publish_daily(fmt: str = None, upload: bool = True, privacy: str = "pu
 
     available = list(FORMATS)
     if not os.getenv("GROQ_API_KEY"):
-        available.remove("story")
-        logger.warning("GROQ_API_KEY not set - the Story format is disabled.")
+        logger.warning("GROQ_API_KEY not set - Story will use built-in fallback narration/metadata.")
 
     if fmt:
         if fmt not in available:
