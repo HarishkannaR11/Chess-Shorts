@@ -9,6 +9,7 @@ import textwrap
 import asyncio
 from database.db import is_fen_used, is_hook_used_recently, mark_content_used, get_local_puzzle
 from pipeline.board import generate_flash_frames
+from pipeline.voice import generate_voice
 from pipeline.ssl_context import get_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,21 @@ async def generate_flash(output_base_dir="outputs"):
     sol_moves = puzzle_data["puzzle"]["solution"]
     
     frames_dir = os.path.join(output_dir, "frames")
+
+    # Voiceover for flash (short, engaging, educational)
+    theme = (puzzle_data.get("puzzle", {}).get("themes") or ["tactic"])[0].replace("-", " ")
+    flash_script = f"{hook_text}. Rating {rating}. Look closely. This {theme} can decide the game. Can you find the best move?"
+    voice_path = os.path.join(output_dir, "voice.mp3")
+    word_boundaries = []
+    try:
+        raw_voice, word_boundaries = await generate_voice(flash_script)
+        if os.path.exists(raw_voice):
+            import shutil
+            shutil.move(raw_voice, voice_path)
+    except Exception as e:
+        logger.warning(f"Flash voice generation failed, continuing without voice: {e}")
+        voice_path = ""
+
     frames_result = generate_flash_frames(
         fen, sol_moves, 
         rating=rating, 
@@ -227,29 +243,52 @@ async def generate_flash(output_base_dir="outputs"):
     else:
         import shutil
         shutil.copy(silent_video, video_with_sfx)
+
+    # Mix voiceover (if available) with SFX before background music
+    video_with_voice = os.path.join(output_dir, "video_with_voice.mp4")
+    from pipeline.audio_check import verify_audio
+    has_sfx = verify_audio(video_with_sfx).get("has_audio")
+    if voice_path and os.path.exists(voice_path):
+        cmdv = ["ffmpeg", "-y", "-i", video_with_sfx, "-i", voice_path]
+        if has_sfx:
+            cmdv.extend([
+                "-filter_complex",
+                "[0:a]volume=0.35[sfx];[1:a]adelay=500|500,volume=1.0[voice];[sfx][voice]amix=inputs=2:duration=first[aout]",
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", video_with_voice
+            ])
+        else:
+            cmdv.extend([
+                "-filter_complex", "[1:a]adelay=500|500,volume=1.0[aout]",
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", video_with_voice
+            ])
+        run_cmd(cmdv)
+    else:
+        import shutil
+        shutil.copy(video_with_sfx, video_with_voice)
     
     if bg_music:
         from pipeline.video import normalize_music_file, get_video_duration
         normalized = normalize_music_file(bg_music)
         if normalized:
-            from pipeline.audio_check import verify_audio
-            has_sfx = verify_audio(video_with_sfx).get("has_audio")
-            duration = get_video_duration(video_with_sfx)
+            has_sfx = verify_audio(video_with_voice).get("has_audio")
+            duration = get_video_duration(video_with_voice)
             
             cmd2 = [
                 "ffmpeg", "-y",
-                "-i", video_with_sfx,
+                "-i", video_with_voice,
                 "-stream_loop", "-1", "-i", normalized
             ]
             
             if has_sfx:
                 cmd2.extend([
-                    "-filter_complex", f"[0:a]volume=1.0[sfx];[1:a]volume=0.18,afade=t=in:st=0:d=0.5,afade=t=out:st={duration-1}:d=1.0,atrim=duration={duration}[music];[sfx][music]amix=inputs=2:duration=longest,loudnorm=I=-14:LRA=11:TP=-1.5[aout]",
+                    "-filter_complex", f"[0:a]volume=1.0[sfx];[1:a]volume=0.14,afade=t=in:st=0:d=0.5,afade=t=out:st={max(0,duration-1)}:d=1.0,atrim=duration={duration}[music];[sfx][music]amix=inputs=2:duration=first,loudnorm=I=-14:LRA=11:TP=-1.5[aout]",
                     "-map", "0:v", "-map", "[aout]"
                 ])
             else:
                 cmd2.extend([
-                    "-filter_complex", f"[1:a]volume=0.18,afade=t=in:st=0:d=0.5,afade=t=out:st={duration-1}:d=1.0,atrim=duration={duration},loudnorm=I=-14:LRA=11:TP=-1.5[aout]",
+                    "-filter_complex", f"[1:a]volume=0.14,afade=t=in:st=0:d=0.5,afade=t=out:st={max(0,duration-1)}:d=1.0,atrim=duration={duration},loudnorm=I=-14:LRA=11:TP=-1.5[aout]",
                     "-map", "0:v", "-map", "[aout]"
                 ])
                 
@@ -262,10 +301,10 @@ async def generate_flash(output_base_dir="outputs"):
             run_cmd(cmd2)
         else:
             import shutil
-            shutil.copy(video_with_sfx, video_path)
+            shutil.copy(video_with_voice, video_path)
     else:
         import shutil
-        shutil.copy(video_with_sfx, video_path)
+        shutil.copy(video_with_voice, video_path)
     
     # 5. Thumbnail
     thumb_path = os.path.join(output_dir, "thumbnail.png")

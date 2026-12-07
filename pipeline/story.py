@@ -61,10 +61,23 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
     # Add subtle pause cues between sections for more natural delivery
     section_parts = [str(script_data.get(k, "")).strip() for k in ["hook", "setup", "tension", "reveal", "lesson", "cta"]]
     section_parts = [p for p in section_parts if p]
-    if section_parts and len(full_text.split()) <= 85:
+    if section_parts and len(full_text.split()) <= 95:
         full_text = " ... ".join(section_parts)
 
     voice_path, word_boundaries = await generate_voice(full_text)
+
+    # Enforce ~30s target for Shorts story format (keeps voice + visuals aligned)
+    target_voice_seconds = 26.5
+    voice_duration = float(word_boundaries[-1]["end"]) if word_boundaries else 0.0
+    if voice_duration > target_voice_seconds:
+        words = full_text.split()
+        if len(words) > 70:
+            trimmed_words = words[: max(55, int(len(words) * (target_voice_seconds / max(voice_duration, 0.1))))]
+            trimmed_text = " ".join(trimmed_words).strip()
+            if trimmed_text and trimmed_text != full_text:
+                logger.info("Trimming story narration from %.2fs to target ~%.2fs", voice_duration, target_voice_seconds)
+                full_text = trimmed_text
+                voice_path, word_boundaries = await generate_voice(full_text)
     
     script_path = os.path.join(output_dir, "script.json")
     with open(script_path, "w") as f:
@@ -80,15 +93,16 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
         import shutil
         shutil.move(voice_path, new_voice_path)
     
-    # 4. Generate board frames (with 3.0s offset word boundaries and story metadata)
+    # 4. Generate board frames (with 2.0s offset word boundaries and story metadata)
     fen = puzzle_data.get("fen", "")
     moves = puzzle_data.get("moves", [])
     
+    voice_start_offset = 2.0
     offset_word_boundaries = [
         {
             "word": wb["word"],
-            "start": wb["start"] + 3.0,
-            "end": wb["end"] + 3.0
+            "start": wb["start"] + voice_start_offset,
+            "end": wb["end"] + voice_start_offset
         }
         for wb in word_boundaries
     ]
@@ -109,9 +123,17 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
     
     frames_dir = os.path.join(output_dir, "frames")
     
-    # 5. Combine video
+    # 5. Combine video (voice starts after a short visual hook)
     video_output_path = os.path.join(output_dir, "final.mp4")
-    final_video = combine_video(script_path, new_voice_path, frames_dir, video_output_path, move_timestamps=move_timestamps)
+    final_video = combine_video(
+        script_path,
+        new_voice_path,
+        frames_dir,
+        video_output_path,
+        move_timestamps=move_timestamps,
+        voice_delay=voice_start_offset,
+        target_duration=30.0,
+    )
     
     # 6. Generate thumbnail
     title = script_data.get("title", f"{puzzle_data.get('player')} Brilliancy")
@@ -135,5 +157,8 @@ async def generate_story(output_base_dir="outputs", allow_fallback=True):
         "video_path": final_video,
         "thumbnail_path": final_thumb,
         "title": title,
+        "description": script_data.get("description", ""),
+        "tags": script_data.get("tags", []),
+        "hashtags": script_data.get("hashtags", []),
         "script": script_data
     }

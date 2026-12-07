@@ -106,14 +106,24 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
         section_idx = 0
         section_start = 0.0
         section_times = extra.get("section_times", [])
-        
-        if section_times and format_type == "story":
-            for idx, st in enumerate(section_times):
-                if t >= st['start']:
+
+        # Scene-based background switching for story/flash when scene timing exists
+        scenes = extra.get("scenes", []) or []
+        if scenes:
+            for idx, sc in enumerate(scenes):
+                try:
+                    st = float(sc.get("time", 0))
+                except Exception:
+                    continue
+                if t >= st:
                     section_idx = idx
-                    section_start = st['start']
-                else:
-                    break
+                    section_start = st
+        elif section_times and format_type in ("story", "flash"):
+            for idx, st in enumerate(section_times):
+                start_t = float(st.get("start", 0)) if isinstance(st, dict) else 0.0
+                if t >= start_t:
+                    section_idx = min(idx, len(bgs) - 1)
+                    section_start = start_t
         else:
             section_idx = int(t // 4)
             section_start = section_idx * 4.0
@@ -133,14 +143,46 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
         top = (h - ch) / 2
         
         bg_cropped = bg_img_src.crop((left, top, left + cw, top + ch))
-        img = bg_cropped.resize((1080, 1920), Image.Resampling.LANCZOS)
+        img = bg_cropped.resize((1080, 1920), Image.Resampling.LANCZOS).convert("RGBA")
+
+        # Cinematic overlay for readability
+        overlay = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        od = ImageDraw.Draw(overlay)
+        od.rectangle([0, 0, 1080, 320], fill=(0, 0, 0, 110))
+        od.rectangle([0, 1280, 1080, 1920], fill=(0, 0, 0, 145))
+        # subtle vignette edges
+        od.rectangle([0, 0, 50, 1920], fill=(0, 0, 0, 55))
+        od.rectangle([1030, 0, 1080, 1920], fill=(0, 0, 0, 55))
+        img = Image.alpha_composite(img, overlay)
     else:
-        img = Image.new('RGBA', (1080, 1920), (13, 13, 13, 255)) # Dark background
+        # Premium gradient fallback background
+        img = Image.new('RGBA', (1080, 1920), (10, 16, 24, 255))
+        gd = ImageDraw.Draw(img)
+        top_col = (14, 34, 28)
+        bot_col = (6, 10, 16)
+        for y in range(1920):
+            r = int(top_col[0] + (bot_col[0] - top_col[0]) * (y / 1919))
+            g = int(top_col[1] + (bot_col[1] - top_col[1]) * (y / 1919))
+            b = int(top_col[2] + (bot_col[2] - top_col[2]) * (y / 1919))
+            gd.line([(0, y), (1080, y)], fill=(r, g, b, 255))
+        gd.rectangle([0, 260, 1080, 1320], fill=(0, 0, 0, 35))
 
     draw = ImageDraw.Draw(img)
     
+    # Board frame/shadow for better contrast on background
+    board_x, board_y = 0, 280
+    shadow = Image.new("RGBA", (1120, 1120), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    sd.rounded_rectangle([20, 20, 1100, 1100], radius=18, fill=(0, 0, 0, 110))
+    img.alpha_composite(shadow, (board_x - 20, board_y - 10))
+    # subtle border glow
+    glow = Image.new("RGBA", (1088, 1088), (0, 0, 0, 0))
+    gd2 = ImageDraw.Draw(glow)
+    gd2.rounded_rectangle([2, 2, 1085, 1085], radius=10, outline=(255, 215, 0, 55), width=3)
+    img.alpha_composite(glow, (board_x - 4, board_y - 4))
+
     # Paste board in the center
-    img.paste(board_img, (0, 280))
+    img.paste(board_img, (board_x, board_y))
     
     fonts = extra.get("fonts")
     def get_font(size):
@@ -301,19 +343,43 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
                     window_words = [item["word"] for item in window_wbs]
                     rel_active_idx = current_idx - start_w
 
-                    # caption backdrop for readability on mobile
-                    draw.rectangle([60, 1420, 1020, 1525], fill=(0, 0, 0, 90))
+                    # Caption panel (rounded, high-contrast) for mobile readability
+                    panel = [70, 1405, 1010, 1540]
+                    draw.rounded_rectangle(panel, radius=24, fill=(8, 12, 18, 165), outline=(255, 215, 0, 90), width=2)
+                    # small progress accent
+                    total_d = max(0.1, float(extra.get("duration", 30.0)))
+                    prog = min(1.0, max(0.0, t / total_d))
+                    bar_x1, bar_y1, bar_x2, bar_y2 = 100, 1518, 980, 1528
+                    draw.rounded_rectangle([bar_x1, bar_y1, bar_x2, bar_y2], radius=6, fill=(255, 255, 255, 35))
+                    fill_x2 = bar_x1 + int((bar_x2 - bar_x1) * prog)
+                    if fill_x2 > bar_x1 + 2:
+                        draw.rounded_rectangle([bar_x1, bar_y1, fill_x2, bar_y2], radius=6, fill=(255, 215, 0, 220))
 
                     space_w = get_text_width(draw, " ", font_cap)
                     word_widths = [get_text_width(draw, w, font_cap) for w in window_words]
                     total_w = sum(word_widths) + space_w * (len(window_words) - 1)
 
+                    # If the line is too wide, shrink by dropping edge words
+                    while total_w > 860 and len(window_words) > 3:
+                        if rel_active_idx <= len(window_words) // 2 and window_words:
+                            window_words.pop()
+                            word_widths.pop()
+                        else:
+                            window_words.pop(0)
+                            word_widths.pop(0)
+                            rel_active_idx = max(0, rel_active_idx - 1)
+                        total_w = sum(word_widths) + space_w * (len(window_words) - 1)
+
                     start_x = 540 - total_w / 2
                     cur_x = start_x
                     for idx, w in enumerate(window_words):
-                        color = (255, 215, 0, 255) if idx == rel_active_idx else (255, 255, 255, 255)
-                        draw.text((cur_x + 2, 1450 + 2), w, font=font_cap, fill=(0, 0, 0, 255))
-                        draw.text((cur_x, 1450), w, font=font_cap, fill=color)
+                        color = (255, 215, 0, 255) if idx == rel_active_idx else (245, 245, 245, 255)
+                        # subtle highlight pill behind active word
+                        if idx == rel_active_idx:
+                            ww = word_widths[idx]
+                            draw.rounded_rectangle([cur_x - 8, 1442, cur_x + ww + 8, 1498], radius=10, fill=(255, 215, 0, 35))
+                        draw.text((cur_x + 2, 1452 + 2), w, font=font_cap, fill=(0, 0, 0, 220))
+                        draw.text((cur_x, 1452), w, font=font_cap, fill=color)
                         cur_x += word_widths[idx] + space_w
                     drew_caption = True
                     break
@@ -323,13 +389,16 @@ def pad_to_vertical(board_img: Image.Image, format_type: str, t: float, extra: d
                 scene_text = str(active_scene.get("text") or "").strip()
                 if scene_text:
                     import textwrap as _tw
-                    lines = _tw.wrap(scene_text, width=34)[:2]
-                    y = 1450 if len(lines) == 1 else 1425
+                    lines = _tw.wrap(scene_text, width=30)[:2]
+                    panel_h = 90 + (len(lines) - 1) * 46
+                    top = 1420
+                    draw.rounded_rectangle([70, top, 1010, top + panel_h], radius=24, fill=(8, 12, 18, 165), outline=(255, 215, 0, 70), width=2)
+                    y = top + 18
                     for line in lines:
                         lw = get_text_width(draw, line, font_scene)
-                        draw.text(((1080 - lw) / 2 + 2, y + 2), line, font=font_scene, fill=(0, 0, 0, 255))
-                        draw.text(((1080 - lw) / 2, y), line, font=font_scene, fill=(255, 255, 255, 255))
-                        y += 44
+                        draw.text(((1080 - lw) / 2 + 2, y + 2), line, font=font_scene, fill=(0, 0, 0, 220))
+                        draw.text(((1080 - lw) / 2, y), line, font=font_scene, fill=(245, 245, 245, 255))
+                        y += 46
                     
         elif format_type == "series":
             theme = extra.get("theme", "Tactics").capitalize()
@@ -553,8 +622,10 @@ def generate_frames(fen: str, moves: List[str], player: str = "Player", opponent
         
     min_frames = expected_moves_frames + outro_frames
     if section_times:
-        voice_frames = int((section_times[-1]['end'] + 0.5) * 30)
+        voice_frames = int((section_times[-1]['end'] + 0.8) * 30)
         min_frames = max(min_frames, voice_frames)
+    # Story shorts target: ~30s (allow slight overrun for audio tail, but avoid long videos)
+    min_frames = max(28 * 30, min(min_frames, 31 * 30))
         
     extra_data = {
         "player": player,

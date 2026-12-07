@@ -102,14 +102,18 @@ async def _generate(fmt: str) -> dict:
         from pipeline.story import generate_story
         # No hardcoded fallback positions when nobody is reviewing the video
         result = await generate_story(allow_fallback=False)
-        script = result["script"]
-        tags = script.get("tags") or []
+        script = result.get("script", {})
+        tags = result.get("tags") or script.get("tags") or []
         if isinstance(tags, str):
-            tags = tags.split(",")
+            tags = [t.strip() for t in tags.split(",") if t.strip()]
+        hashtags = result.get("hashtags") or script.get("hashtags") or []
+        if isinstance(hashtags, str):
+            hashtags = [h.strip() for h in hashtags.split() if h.strip()]
+        description = result.get("description") or script.get("description", "")
         return {
-            "title": result["title"],
-            "description": script.get("description", ""),
-            "tags": tags + ["chessstory", "grandmaster"],
+            "title": result.get("title") or script.get("title", "Chess Story"),
+            "description": description,
+            "tags": list(tags) + [t.lstrip("#") for t in hashtags] + ["chessstory", "chess shorts", "knightify chess"],
             "video_path": result["video_path"],
             "thumbnail_path": result["thumbnail_path"],
             "script_json": script,

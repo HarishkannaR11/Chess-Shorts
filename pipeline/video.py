@@ -56,9 +56,9 @@ def normalize_music_file(input_path: str) -> str:
     
     return output_path
 
-def combine_video(script_path: str, voice_path: str, frames_dir: str, output_path: str, move_timestamps: list = None) -> str:
+def combine_video(script_path: str, voice_path: str, frames_dir: str, output_path: str, move_timestamps: list = None, voice_delay: float = 0.0, target_duration: float = None) -> str:
     """
-    Combine board frames, voice audio, and move sounds into the final 30s video using FFmpeg.
+    Combine board frames, voice audio, and move sounds into the final Shorts video using FFmpeg.
     """
     logger.info("Starting video combination process...")
     os.makedirs("outputs", exist_ok=True)
@@ -138,11 +138,13 @@ def combine_video(script_path: str, voice_path: str, frames_dir: str, output_pat
         "-i", voice_path
     ]
     has_sfx = verify_audio(video_with_sfx).get("has_audio")
-    
+    delay_ms = max(0, int(round(float(voice_delay or 0.0) * 1000)))
+
+    voice_filter = f"[1:a]adelay={delay_ms}|{delay_ms},volume=1.0[voice]"
     if has_sfx:
         filter_complex3 = (
             "[0:a]volume=0.3[sfx];"
-            "[1:a]volume=1.0[voice];"
+            f"{voice_filter};"
             "[sfx][voice]amix=inputs=2:duration=longest[aout]"
         )
         cmd3.extend([
@@ -150,9 +152,10 @@ def combine_video(script_path: str, voice_path: str, frames_dir: str, output_pat
             "-map", "0:v", "-map", "[aout]"
         ])
     else:
-        # Just map voice
+        # Just map delayed voice
         cmd3.extend([
-            "-map", "0:v", "-map", "1:a"
+            "-filter_complex", f"{voice_filter};[voice]anull[aout]",
+            "-map", "0:v", "-map", "[aout]"
         ])
         
     cmd3.extend(["-c:v", "copy", "-c:a", "aac", video_with_voice])
@@ -167,22 +170,40 @@ def combine_video(script_path: str, voice_path: str, frames_dir: str, output_pat
     
     track = get_random_track("story")
     if not track:
-        shutil.copy(video_with_voice, output_path)
+        if target_duration:
+            duration = min(get_video_duration(video_with_voice), float(target_duration))
+            cmd_trim = [
+                "ffmpeg", "-y", "-i", video_with_voice,
+                "-t", str(duration), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2", output_path
+            ]
+            run_cmd(cmd_trim)
+        else:
+            shutil.copy(video_with_voice, output_path)
     else:
         normalized = normalize_music_file(track)
         if not normalized:
-            shutil.copy(video_with_voice, output_path)
+            if target_duration:
+                duration = min(get_video_duration(video_with_voice), float(target_duration))
+                cmd_trim = [
+                    "ffmpeg", "-y", "-i", video_with_voice,
+                    "-t", str(duration), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2", output_path
+                ]
+                run_cmd(cmd_trim)
+            else:
+                shutil.copy(video_with_voice, output_path)
         else:
             duration = get_video_duration(video_with_voice)
-            fade_out_start = max(0, duration - 3.0)
+            if target_duration:
+                duration = min(duration, float(target_duration))
+            fade_out_start = max(0, duration - 2.0)
             cmd5 = [
                 "ffmpeg", "-y",
                 "-i", video_with_voice,
                 "-stream_loop", "-1", "-i", normalized,
                 "-filter_complex", (
                     f"[0:a]volume=1.0[voicesfx];"
-                    f"[1:a]volume=0.12,afade=t=in:st=0:d=2,afade=t=out:st={fade_out_start}:d=3[music];"
-                    f"[voicesfx][music]amix=inputs=2:duration=longest:dropout_transition=2,"
+                    f"[1:a]volume=0.10,afade=t=in:st=0:d=1.5,afade=t=out:st={fade_out_start}:d=2[music];"
+                    f"[voicesfx][music]amix=inputs=2:duration=first:dropout_transition=2,"
                     f"loudnorm=I=-14:LRA=11:TP=-1.5[aout]"
                 ),
                 "-map", "0:v", "-map", "[aout]",
