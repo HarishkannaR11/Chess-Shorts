@@ -229,11 +229,80 @@ footer {{ margin-top: 24px; color: var(--muted); font-size: 13px; }}
 {videos_html}
   </ol>
 
-  <footer>Next Series puzzle: #{data["next_series"]}. Updated {_fmt_date(now, with_time=True)} by the Daily Short workflow.</footer>
+  <footer>Next Series puzzle: #{data["next_series"]}. Updated {_fmt_date(now, with_time=True)} by the Daily Short workflow. · <a href="./privacy-policy.html">Privacy Policy</a> · <a href="./terms.html">Terms</a></footer>
 </main>
 </body>
 </html>
 """
+
+
+def _simple_page(title: str, body_html: str, repo: str) -> str:
+    home = f"https://github.com/{repo}" if repo else "https://github.com/HarishkannaR11/Chess-Shorts"
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)} - Knightify Chess Shorts</title>
+<style>
+body{{margin:0;background:#f6f5f2;color:#1c1b19;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}}
+main{{max-width:760px;margin:0 auto;padding:32px 16px 48px}}
+a{{color:#7a4fd6}} .card{{background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:20px}}
+h1{{margin-top:0}} p,li{{color:#333}} .muted{{color:#6b675f;font-size:14px}}
+</style>
+</head>
+<body>
+<main>
+  <p class="muted"><a href="./">Knightify Chess Shorts</a></p>
+  <div class="card">
+    <h1>{html.escape(title)}</h1>
+    {body_html}
+    <p class="muted">Project: <a href="{html.escape(home)}">{html.escape(home)}</a></p>
+  </div>
+</main>
+</body>
+</html>
+"""
+
+
+def render_privacy_policy(repo: str) -> str:
+    contact = f'<a href="https://github.com/{html.escape(repo)}/issues">GitHub Issues</a>' if repo else "GitHub Issues"
+    body = f"""
+    <p><strong>Last updated:</strong> 2026-12-15</p>
+    <p>Knightify Chess Shorts is a personal automation tool used by the channel owner to generate and publish chess Short videos to their own YouTube channel.</p>
+    <h2>Information used</h2>
+    <ul>
+      <li><strong>YouTube/Google OAuth credentials:</strong> The app uses OAuth access to upload videos, set thumbnails, and read basic channel/video metadata for the owner's own YouTube account.</li>
+      <li><strong>Content data:</strong> The app processes chess puzzle/game data and generated media files (video, audio, thumbnails, titles, descriptions) to create Shorts.</li>
+      <li><strong>Operational logs:</strong> Technical logs may be stored locally or in GitHub Actions run logs for debugging.</li>
+    </ul>
+    <h2>How information is used</h2>
+    <p>Information is used only to operate the automation (generate videos, upload/publish them to YouTube, and track local publish state). It is not sold or used for advertising profiles.</p>
+    <h2>Data sharing</h2>
+    <p>Data is shared only with services required to run the app (for example YouTube/Google APIs and GitHub Actions infrastructure when workflows run). No personal data is sold to third parties.</p>
+    <h2>Data storage</h2>
+    <p>OAuth tokens and API keys are stored by the owner in local environment files or GitHub Actions secrets. Generated files and local SQLite state may be stored on the owner's machine or workflow artifacts/state branch as configured by the owner.</p>
+    <h2>Contact</h2>
+    <p>For questions, open an issue: {contact}.</p>
+    """
+    return _simple_page("Privacy Policy", body, repo)
+
+
+def render_terms(repo: str) -> str:
+    contact = f'<a href="https://github.com/{html.escape(repo)}/issues">GitHub Issues</a>' if repo else "GitHub Issues"
+    body = f"""
+    <p><strong>Last updated:</strong> 2026-12-15</p>
+    <p>Knightify Chess Shorts is a personal project for automating creation and publishing of chess-related YouTube Shorts by the channel owner.</p>
+    <h2>Use of the app</h2>
+    <p>This app is intended for use by the owner of the connected YouTube/Google account. You are responsible for complying with YouTube, Google, and applicable laws when using it.</p>
+    <h2>No warranty</h2>
+    <p>The app is provided "as is" without warranties of any kind. The owner is responsible for reviewing generated content before or after publishing.</p>
+    <h2>Availability</h2>
+    <p>The app may change or stop working at any time due to code changes, API limits, or third-party service changes.</p>
+    <h2>Contact</h2>
+    <p>For questions, open an issue: {contact}.</p>
+    """
+    return _simple_page("Terms of Service", body, repo)
 
 
 def main():
@@ -244,7 +313,7 @@ def main():
     now = datetime.now(timezone.utc)
     data = load_data(now)
     run = load_last_run()
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "") or "HarishkannaR11/Chess-Shorts"
     run_url = ""
     if repo and os.environ.get("GITHUB_RUN_ID"):
         run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
@@ -252,6 +321,10 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "index.html"), "w", encoding="utf-8") as f:
         f.write(render(data, run, now, repo, run_url))
+    with open(os.path.join(args.out, "privacy-policy.html"), "w", encoding="utf-8") as f:
+        f.write(render_privacy_policy(repo))
+    with open(os.path.join(args.out, "terms.html"), "w", encoding="utf-8") as f:
+        f.write(render_terms(repo))
     with open(os.path.join(args.out, "status.json"), "w", encoding="utf-8") as f:
         json.dump({"updated": now.isoformat(), "last_run": run, **data}, f, indent=2, default=str)
     print(f"Status page written to {args.out}/index.html")
