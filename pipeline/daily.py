@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 FORMATS = ["flash", "story", "series"]
 MAX_SHORT_SECONDS = 180          # YouTube treats vertical videos up to 3 min as Shorts
-MIN_HOURS_BETWEEN_UPLOADS = 20   # once-a-day guard (tolerates late cron runs)
+# Upload recency guard (tolerates late cron runs). Configurable for split daily runs.
+MIN_HOURS_BETWEEN_UPLOADS = float(os.getenv("MIN_HOURS_BETWEEN_UPLOADS", "20"))
 
 
 def _add_custom_ffmpeg_to_path():

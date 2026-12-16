@@ -1,13 +1,13 @@
-name: Daily Short
+﻿name: Daily Shorts (Split Runs)
 
-# Generates one chess Short and publishes it to YouTube every day.
+# Generates/publishes chess Shorts twice per day (2 shorts per run = 4/day).
 # The SQLite database (what's been published, series numbering, puzzle
 # history) lives on the `bot-state` branch between runs.
 on:
   schedule:
-    # 09:17 UTC daily. Change to taste (cron is always UTC). GitHub may start a
-    # scheduled run late; the job skips itself if a Short went out in the last 20h.
+    # 09:17 UTC and 21:17 UTC daily (2 runs x 2 shorts = 4 shorts/day)
     - cron: "17 9 * * *"
+    - cron: "17 21 * * *"
   workflow_dispatch:
     inputs:
       format:
@@ -18,8 +18,8 @@ on:
       count:
         description: How many shorts to generate/publish in this run
         type: choice
-        options: ["1", "2", "3"]
-        default: "3"
+        options: ["1", "2", "3", "4"]
+        default: "2"
       privacy:
         description: YouTube privacy status
         type: choice
@@ -30,7 +30,7 @@ on:
         type: boolean
         default: true
       force:
-        description: Publish even if a Short already went out in the last 20 hours
+        description: Publish even if a Short already went out recently
         type: boolean
         default: false
 
@@ -96,7 +96,9 @@ jobs:
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           FORMAT: ${{ inputs.format || 'auto' }}
-          COUNT: ${{ inputs.count || vars.DAILY_SHORT_COUNT || '3' }}
+          COUNT: ${{ inputs.count || vars.DAILY_SHORT_COUNT || '2' }}
+          # 2 runs/day => allow a second run after ~10-12h. Keep a small buffer.
+          MIN_HOURS_BETWEEN_UPLOADS: ${{ vars.MIN_HOURS_BETWEEN_UPLOADS || '10' }}
           PRIVACY: ${{ inputs.privacy || vars.YOUTUBE_PRIVACY || 'public' }}
           UPLOAD: ${{ inputs.upload }}
           FORCE: ${{ inputs.force }}
@@ -117,7 +119,7 @@ jobs:
             exit 0
           fi
           mkdir -p state
-          python - <<'EOF'
+          python - <<'PY'
           import shutil, sqlite3
           src = sqlite3.connect("database/chess_shorts.db")
           dst = sqlite3.connect("state/chess_shorts.db")
@@ -128,7 +130,7 @@ jobs:
           dst.execute("VACUUM")
           dst.close()
           shutil.copy("database/uniqueness.db", "state/uniqueness.db")
-          EOF
+          PY
           export GIT_AUTHOR_NAME="github-actions[bot]"
           export GIT_AUTHOR_EMAIL="41898299+github-actions[bot]@users.noreply.github.com"
           export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
