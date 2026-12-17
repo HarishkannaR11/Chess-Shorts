@@ -96,16 +96,20 @@ jobs:
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           FORMAT: ${{ inputs.format || 'auto' }}
-          COUNT: ${{ inputs.count || vars.DAILY_SHORT_COUNT || '2' }}
-          # 2 runs/day => allow a second run after ~10-12h. Keep a small buffer.
-          MIN_HOURS_BETWEEN_UPLOADS: ${{ vars.MIN_HOURS_BETWEEN_UPLOADS || '10' }}
+          COUNT: ${{ inputs.count || '2' }}
+          # Only an anti-double-click window for manual runs. Scheduled runs
+          # pass --force below, so GitHub cron jitter cannot skip a whole slot
+          # (it compressed batches to ~6h apart, under the old 10h guard:
+          # "last upload 6.3h ago" -> skipped, only 2 shorts/day landed).
+          MIN_HOURS_BETWEEN_UPLOADS: '1'
           PRIVACY: ${{ inputs.privacy || vars.YOUTUBE_PRIVACY || 'public' }}
           UPLOAD: ${{ inputs.upload }}
           FORCE: ${{ inputs.force }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           args=(--format "$FORMAT" --privacy "$PRIVACY" --count "$COUNT")
           if [ "$UPLOAD" = "false" ]; then args+=(--no-upload); fi
-          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          if [ "$FORCE" = "true" ] || [ "$EVENT_NAME" = "schedule" ]; then args+=(--force); fi
           python publish.py "${args[@]}"
 
       - name: Save database to the state branch
